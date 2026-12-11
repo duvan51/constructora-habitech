@@ -21,12 +21,25 @@ export default function ProjectCard({ project, onSelect }) {
   };
 
   // Calculate financial progression (including partial payments)
-  const totalPaid = project.paymentPlan.reduce((sum, p) => {
+  const totalPaid = (project.paymentPlan || []).reduce((sum, p) => {
     const paidForHito = p.payments && p.payments.length > 0
-      ? p.payments.reduce((s, pay) => s + pay.amount, 0)
-      : (p.status === 'paid' ? p.amount : 0);
+      ? p.payments.reduce((s, pay) => s + (Number(pay.amount) || 0), 0)
+      : (p.status === 'paid' ? (Number(p.amount) || 0) : 0);
     return sum + paidForHito;
   }, 0);
+
+  // Compute coherent physical progress based on activities/phases if available, otherwise project.progress
+  const computedProgress = (() => {
+    if (project.phases && Array.isArray(project.phases) && project.phases.length > 0) {
+      const totalPhaseProg = project.phases.reduce((acc, p) => acc + (Number(p.progress) || 0), 0);
+      return Math.round(totalPhaseProg / project.phases.length);
+    }
+    if (project.status === 'completed') return 100;
+    if (project.status === 'planning' && (!project.progress || project.progress === 0)) return 0;
+    return typeof project.progress === 'number' ? project.progress : (parseFloat(project.progress) || 0);
+  })();
+
+  const currentProgress = Math.max(0, Math.min(100, computedProgress));
 
   return (
     <div className="glass-panel glass-card" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -80,14 +93,16 @@ export default function ProjectCard({ project, onSelect }) {
       <div style={{ marginBottom: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
           <span>Progreso Físico</span>
-          <span style={{ fontWeight: 700, color: 'var(--primary-cyan)' }}>{project.progress}%</span>
+          <span style={{ fontWeight: 700, color: 'var(--primary-cyan)' }}>{currentProgress}%</span>
         </div>
         <div className="progress-bar-container" style={{ margin: '0' }}>
           <div 
             className="progress-bar-fill" 
             style={{ 
-              width: `${project.progress}%`, 
-              background: 'linear-gradient(90deg, var(--primary-cyan), var(--primary-indigo))'
+              width: `${currentProgress}%`, 
+              background: currentProgress === 100 
+                ? 'linear-gradient(90deg, #10b981, #059669)'
+                : 'linear-gradient(90deg, var(--primary-cyan), var(--primary-indigo))'
             }}
           ></div>
         </div>

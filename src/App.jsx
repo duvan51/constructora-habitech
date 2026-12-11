@@ -191,60 +191,54 @@ export default function App() {
       console.warn('Failed to load cached projects/transactions:', cacheErr);
     }
 
-    // 2. Fetch fresh data from Supabase
+    // 2. Fetch fresh data from Supabase independently per table so a slow/heavy table
+    // never blocks loading or caching projects and other modules.
     try {
       const allProj = await getAll('projects');
-      const allTx = await getAll('transactions');
       setProjects(allProj);
+      setCachedData('supabase_projects', allProj).catch(() => {});
+    } catch (projErr) {
+      console.error('Error loading projects:', projErr);
+    }
+
+    try {
+      const allTx = await getAll('transactions');
       setTransactions(allTx);
-      
-      let allPort = [];
-      try {
-        allPort = await getPortfolio();
-        setPortfolio(allPort);
-      } catch (portErr) {
-        console.warn('Portfolio table may not exist yet in Supabase. Check supabase_schema.sql.', portErr);
-      }
+      setCachedData('supabase_transactions', allTx).catch(() => {});
+    } catch (txErr) {
+      console.error('Error loading transactions:', txErr);
+    }
 
-      let allPersonnel = [];
-      try {
-        allPersonnel = await getAll('personnel');
-        setPersonnel(allPersonnel);
-      } catch (personnelErr) {
-        console.warn('Personnel table may not exist yet in Supabase. Check supabase_schema.sql.', personnelErr);
-      }
+    try {
+      const allPort = await getPortfolio();
+      setPortfolio(allPort);
+      if (allPort.length > 0) setCachedData('supabase_portfolio', allPort).catch(() => {});
+    } catch (portErr) {
+      console.warn('Portfolio table may not exist yet in Supabase. Check supabase_schema.sql.', portErr);
+    }
 
-      let allAgenda = [];
-      try {
-        allAgenda = await getAgendaEvents();
-        setAgendaEvents(allAgenda);
-      } catch (agendaErr) {
-        console.warn('Agenda fetch issue:', agendaErr);
-      }
+    try {
+      const allPersonnel = await getAll('personnel');
+      setPersonnel(allPersonnel);
+      if (allPersonnel.length > 0) setCachedData('supabase_personnel', allPersonnel).catch(() => {});
+    } catch (personnelErr) {
+      console.warn('Personnel table may not exist yet in Supabase. Check supabase_schema.sql.', personnelErr);
+    }
 
-      let allContacts = [];
-      try {
-        allContacts = await getDirectoryContacts();
-        setDirectoryContacts(allContacts);
-      } catch (contactErr) {
-        console.warn('Directory contacts fetch issue:', contactErr);
-      }
+    try {
+      const allAgenda = await getAgendaEvents();
+      setAgendaEvents(allAgenda);
+      if (allAgenda.length > 0) setCachedData('supabase_agenda', allAgenda).catch(() => {});
+    } catch (agendaErr) {
+      console.warn('Agenda fetch issue:', agendaErr);
+    }
 
-      // Save fresh data to cache for next load
-      try {
-        await Promise.all([
-          setCachedData('supabase_projects', allProj),
-          setCachedData('supabase_transactions', allTx),
-          allPort.length > 0 ? setCachedData('supabase_portfolio', allPort) : Promise.resolve(),
-          allPersonnel.length > 0 ? setCachedData('supabase_personnel', allPersonnel) : Promise.resolve(),
-          allAgenda.length > 0 ? setCachedData('supabase_agenda', allAgenda) : Promise.resolve(),
-          allContacts.length > 0 ? setCachedData('supabase_contacts', allContacts) : Promise.resolve()
-        ]);
-      } catch (cacheErr) {
-        console.warn('Failed to save to cache:', cacheErr);
-      }
-    } catch (err) {
-      console.error('Error loading data:', err);
+    try {
+      const allContacts = await getDirectoryContacts();
+      setDirectoryContacts(allContacts);
+      if (allContacts.length > 0) setCachedData('supabase_contacts', allContacts).catch(() => {});
+    } catch (contactErr) {
+      console.warn('Directory contacts fetch issue:', contactErr);
     }
   };
 
@@ -361,14 +355,44 @@ export default function App() {
   };
 
   // Add a new project or update an existing one
-  const handleSaveProject = async (updatedProject) => {
+  const handleSaveProject = async (updatedProject, options = {}) => {
+    const { rethrow = false, keepModalOpen = false, silent = false } = options;
     try {
       await saveItem('projects', updatedProject);
-      await loadData();
-      setShowProjectForm(false);
+      // Immediately reflect saved project in UI & local cache so it is never hidden by other slow tables
+      setProjects(prev => {
+        const exists = prev.some(p => p.id === updatedProject.id);
+        const next = exists
+          ? prev.map(p => (p.id === updatedProject.id ? updatedProject : p))
+          : [...prev, updatedProject];
+        setCachedData('supabase_projects', next).catch(() => {});
+        return next;
+      });
+      if (!keepModalOpen) {
+        setShowProjectForm(false);
+      }
+      if (!silent) {
+        window.showToast?.('Obra guardada correctamente', 'success');
+      }
+      // Refresh projects from Supabase in the background
+      getAll('projects')
+        .then(freshProj => {
+          setProjects(freshProj);
+          setCachedData('supabase_projects', freshProj).catch(() => {});
+        })
+        .catch(err => console.warn('Background projects refresh warning:', err));
+      return true;
     } catch (err) {
       console.error('Error saving project:', err);
-      alert('Error al guardar el proyecto.');
+      const detail = err?.message || err?.code || 'Error de conexión o tiempo de espera agotado';
+      if (rethrow) {
+        throw err;
+      }
+      if (!silent) {
+        window.showToast?.(`Error al guardar el proyecto: ${detail}`, 'error');
+      }
+      alert(`Error al guardar el proyecto: ${detail}`);
+      return false;
     }
   };
 
@@ -378,12 +402,18 @@ export default function App() {
     if (await window.confirmDialog('¿Estás seguro de eliminar esta obra? Todos sus datos se borrarán.')) {
       try {
         await deleteItem('projects', projId);
-        await loadData();
+        setProjects(prev => {
+          const next = prev.filter(p => p.id !== projId);
+          setCachedData('supabase_projects', next).catch(() => {});
+          return next;
+        });
         setSelectedProjectId(null);
         setProjectSubTab('general');
         setIsEditingProject(false);
+        window.showToast?.('Obra eliminada correctamente', 'success');
       } catch (err) {
         console.error('Error deleting project:', err);
+        alert(`Error al eliminar la obra: ${err?.message || err?.code || ''}`);
       }
     }
   };
@@ -393,10 +423,17 @@ export default function App() {
     try {
       const txWithId = {
         ...newTx,
-        id: `tx_${new Date().getTime()}`
+        id: newTx.id || `tx_${new Date().getTime()}`
       };
       await saveItem('transactions', txWithId);
-      await loadData();
+      setTransactions(prev => {
+        const exists = prev.some(t => t.id === txWithId.id);
+        const next = exists
+          ? prev.map(t => (t.id === txWithId.id ? txWithId : t))
+          : [...prev, txWithId];
+        setCachedData('supabase_transactions', next).catch(() => {});
+        return next;
+      });
     } catch (err) {
       console.error('Error logging transaction:', err);
     }
@@ -936,6 +973,7 @@ export default function App() {
               <Dashboard 
                 projects={projects} 
                 transactions={transactions} 
+                currentUser={currentUser}
                 onViewProject={(id) => handleOpenProject(id, 'general')}
               />
             )}
@@ -1130,7 +1168,7 @@ export default function App() {
       {showProjectForm && (
         <ProjectForm 
           onClose={() => setShowProjectForm(false)}
-          onSave={handleSaveProject}
+          onSave={(newProject) => handleSaveProject(newProject, { rethrow: true, keepModalOpen: true, silent: true })}
         />
       )}
 

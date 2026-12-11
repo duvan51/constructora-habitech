@@ -272,17 +272,26 @@ export default function FloatingProjectSwitcher({
 
                       <div className="floating-switcher-item-right">
                         {/* Progress Indicator */}
-                        <div className="floating-switcher-progress-wrap">
-                          <div className="floating-switcher-progress-bar">
-                            <div 
-                              className="floating-switcher-progress-fill" 
-                              style={{ width: `${Math.min(100, Math.max(0, project.progress || 0))}%` }} 
-                            />
-                          </div>
-                          <span className="floating-switcher-progress-val">
-                            {project.progress || 0}%
-                          </span>
-                        </div>
+                        {(() => {
+                          const phaseProg = (project.phases && Array.isArray(project.phases) && project.phases.length > 0)
+                            ? Math.round(project.phases.reduce((acc, p) => acc + (Number(p.progress) || 0), 0) / project.phases.length)
+                            : (project.status === 'completed' ? 100 : (Number(project.progress) || 0));
+                          const val = Math.max(0, Math.min(100, phaseProg));
+
+                          return (
+                            <div className="floating-switcher-progress-wrap">
+                              <div className="floating-switcher-progress-bar">
+                                <div 
+                                  className="floating-switcher-progress-fill" 
+                                  style={{ width: `${val}%` }} 
+                                />
+                              </div>
+                              <span className="floating-switcher-progress-val">
+                                {val}%
+                              </span>
+                            </div>
+                          );
+                        })()}
 
                         {isSelected ? (
                           <div className="floating-switcher-enter-hint">

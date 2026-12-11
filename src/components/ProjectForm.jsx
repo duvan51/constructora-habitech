@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Save, Hammer, MapPin, DollarSign, User, Plus, Trash2, Calendar, CreditCard } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Save, Hammer, MapPin, DollarSign, User, Plus, Trash2, Calendar, CreditCard, Loader2, CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
 import MapSelector from './MapSelector';
 
 const generateDefaultPhases = (startDateStr, endDateStr) => {
@@ -44,6 +44,9 @@ const generateDefaultPhases = (startDateStr, endDateStr) => {
 
 export default function ProjectForm({ project, onClose, onSave }) {
   const isEdit = !!project;
+  const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'success' | 'error'
+  const [saveError, setSaveError] = useState('');
+  const modalBodyRef = useRef(null);
 
   const [formData, setFormData] = useState(() => {
     const cost = project?.totalCost || 0;
@@ -228,6 +231,7 @@ export default function ProjectForm({ project, onClose, onSave }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saveStatus === 'saving' || saveStatus === 'success') return;
     
     if (!formData.name.trim()) {
       alert('Por favor ingresa el nombre de la obra.');
@@ -257,6 +261,27 @@ export default function ProjectForm({ project, onClose, onSave }) {
 
     let updatedFormData = { ...formData };
 
+    // Auto-calculate physical progress from phases if phases exist
+    if (updatedFormData.phases && updatedFormData.phases.length > 0) {
+      const totalPhaseProg = updatedFormData.phases.reduce((sum, p) => sum + (Number(p.progress) || 0), 0);
+      const calculatedProg = Math.round(totalPhaseProg / updatedFormData.phases.length);
+      // If user hasn't explicitly set a different progress or if phases changed
+      if (calculatedProg > 0 || updatedFormData.progress === 0) {
+        updatedFormData.progress = calculatedProg;
+      }
+    }
+
+    // Auto-align status if marked in active/avance
+    if (updatedFormData.status === 'active' && updatedFormData.progress === 0) {
+      updatedFormData.progress = 5;
+    } else if (updatedFormData.status === 'completed') {
+      updatedFormData.progress = 100;
+    } else if (updatedFormData.progress === 100 && updatedFormData.status !== 'completed') {
+      updatedFormData.status = 'completed';
+    } else if (updatedFormData.progress > 0 && updatedFormData.status === 'planning') {
+      updatedFormData.status = 'active';
+    }
+
     // Default budget category seeding if empty
     if (updatedFormData.budgetItems.length === 0) {
       const c = formData.totalCost;
@@ -269,22 +294,175 @@ export default function ProjectForm({ project, onClose, onSave }) {
       ];
     }
 
-    onSave(updatedFormData);
+    setSaveStatus('saving');
+    setSaveError('');
+
+    try {
+      await onSave(updatedFormData);
+      setSaveStatus('success');
+      window.showToast?.(
+        isEdit
+          ? `Proyecto "${updatedFormData.name}" actualizado correctamente`
+          : `Proyecto "${updatedFormData.name}" creado correctamente`,
+        'success'
+      );
+      setTimeout(() => {
+        onClose();
+      }, 1300);
+    } catch (err) {
+      console.error('ProjectForm save error:', err);
+      const errMsg = err?.message || err?.code || 'Error de conexión o tiempo de espera agotado';
+      setSaveError(errMsg);
+      setSaveStatus('error');
+      window.showToast?.(
+        isEdit
+          ? `Proyecto no guardado: ${errMsg}`
+          : `Proyecto no creado: ${errMsg}`,
+        'error'
+      );
+      if (modalBodyRef.current) {
+        modalBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
   };
+
+  const isLocked = saveStatus === 'saving' || saveStatus === 'success';
 
   return (
     <div className="modal-overlay">
-      <div className="modal-content" style={{ maxWidth: '750px' }}>
+      <div className="modal-content" style={{ maxWidth: '750px', position: 'relative', overflow: 'hidden' }}>
+        {/* Blocking Progress / Success Overlay while saving or confirming */}
+        {(saveStatus === 'saving' || saveStatus === 'success') && (
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 50,
+            background: 'rgba(11, 15, 25, 0.88)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '30px',
+            textAlign: 'center',
+            gap: '16px'
+          }}>
+            {saveStatus === 'saving' ? (
+              <>
+                <div style={{
+                  width: '72px',
+                  height: '72px',
+                  borderRadius: '50%',
+                  background: 'rgba(6, 182, 212, 0.12)',
+                  border: '2px solid rgba(6, 182, 212, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--primary-cyan)'
+                }}>
+                  <Loader2 size={36} style={{ animation: 'spin 0.9s linear infinite' }} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.25rem', color: '#ffffff' }}>
+                    {isEdit ? 'Guardando cambios del proyecto...' : 'Creando proyecto...'}
+                  </h3>
+                  <p style={{ margin: '8px 0 0', fontSize: '0.9rem', color: '#94a3b8' }}>
+                    Por favor espera mientras se registra en la base de datos. No cierres esta ventana.
+                  </p>
+                </div>
+                <div style={{
+                  width: '260px',
+                  height: '6px',
+                  borderRadius: '999px',
+                  background: 'rgba(255,255,255,0.12)',
+                  overflow: 'hidden',
+                  position: 'relative'
+                }}>
+                  <div style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    width: '45%',
+                    borderRadius: '999px',
+                    background: 'linear-gradient(90deg, var(--primary-cyan), var(--primary-teal))',
+                    animation: 'habitechIndeterminate 1.2s ease-in-out infinite'
+                  }} />
+                </div>
+                <style>{`
+                  @keyframes habitechIndeterminate {
+                    0% { left: -45%; }
+                    100% { left: 100%; }
+                  }
+                `}</style>
+              </>
+            ) : (
+              <>
+                <div style={{
+                  width: '80px',
+                  height: '80px',
+                  borderRadius: '50%',
+                  background: 'rgba(16, 185, 129, 0.18)',
+                  border: '2px solid #10b981',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#10b981',
+                  boxShadow: '0 0 30px rgba(16, 185, 129, 0.35)'
+                }}>
+                  <CheckCircle2 size={46} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.35rem', color: '#10b981', fontWeight: 800 }}>
+                    {isEdit ? '¡Proyecto actualizado!' : '¡Proyecto creado!'}
+                  </h3>
+                  <p style={{ margin: '8px 0 0', fontSize: '0.92rem', color: '#e2e8f0' }}>
+                    <strong>{formData.name}</strong> se guardó exitosamente.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         <div className="modal-header">
           <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Hammer size={22} style={{ color: 'var(--primary-cyan)' }} />
             {isEdit ? 'Editar Información de Obra' : 'Registrar Nueva Obra'}
           </h3>
-          <button className="btn-icon" onClick={onClose}><X size={18} /></button>
+          <button className="btn-icon" onClick={onClose} disabled={isLocked} style={{ opacity: isLocked ? 0.4 : 1 }}>
+            <X size={18} />
+          </button>
         </div>
 
         <form onSubmit={handleSubmit}>
-          <div className="modal-body" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
+          <div ref={modalBodyRef} className="modal-body" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
+            
+            {/* Error notification banner (keeps modal open & data intact) */}
+            {saveStatus === 'error' && (
+              <div style={{
+                marginBottom: '18px',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                background: 'rgba(244, 63, 94, 0.12)',
+                border: '1px solid rgba(244, 63, 94, 0.4)',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '12px'
+              }}>
+                <XCircle size={22} style={{ color: '#f43f5e', flexShrink: 0, marginTop: '2px' }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#f43f5e' }}>
+                    {isEdit ? 'Proyecto no guardado' : 'Proyecto no creado'}
+                  </div>
+                  <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', marginTop: '3px' }}>
+                    {saveError}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                    Tus datos siguen aquí. Puedes revisar la información y volver a intentar guardar.
+                  </div>
+                </div>
+              </div>
+            )}
             
             {/* General Info */}
             <div style={{ borderBottom: '1px solid var(--border-glass)', paddingBottom: '15px', marginBottom: '20px' }}>
@@ -595,11 +773,31 @@ export default function ProjectForm({ project, onClose, onSave }) {
           </div>
 
           <div className="modal-footer">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={isLocked}>
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary">
-              <Save size={16} /> Guardar Cambios
+            <button type="submit" className="btn btn-primary" disabled={isLocked} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              {saveStatus === 'saving' ? (
+                <>
+                  <Loader2 size={16} style={{ animation: 'spin 0.9s linear infinite' }} />
+                  <span>{isEdit ? 'Guardando...' : 'Creando proyecto...'}</span>
+                </>
+              ) : saveStatus === 'success' ? (
+                <>
+                  <CheckCircle2 size={16} />
+                  <span>{isEdit ? '¡Proyecto actualizado!' : '¡Proyecto creado!'}</span>
+                </>
+              ) : saveStatus === 'error' ? (
+                <>
+                  <RefreshCw size={16} />
+                  <span>Reintentar Guardar</span>
+                </>
+              ) : (
+                <>
+                  <Save size={16} />
+                  <span>{isEdit ? 'Guardar Cambios' : 'Crear Proyecto'}</span>
+                </>
+              )}
             </button>
           </div>
         </form>

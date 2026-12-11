@@ -117,6 +117,35 @@ const getDocTypeBadge = (type) => {
   }
 };
 
+// Helper to recalculate physical progress and status dynamically based on activities/phases
+export const calculateProjectProgressAndStatus = (project, updatedPhases = null, explicitStatus = null) => {
+  const phases = updatedPhases || project.phases || [];
+  let calculatedProgress = project.progress || 0;
+  
+  if (phases.length > 0) {
+    const totalPhaseProgress = phases.reduce((acc, p) => acc + (Number(p.progress) || 0), 0);
+    calculatedProgress = Math.round(totalPhaseProgress / phases.length);
+  }
+
+  let nextStatus = explicitStatus || project.status || 'planning';
+  
+  // Auto-sync status with progress unless explicitly locked
+  if (!explicitStatus) {
+    if (calculatedProgress === 100) {
+      nextStatus = 'completed';
+    } else if (calculatedProgress > 0) {
+      nextStatus = 'active';
+    } else if (project.status === 'completed' && calculatedProgress < 100) {
+      nextStatus = 'active';
+    }
+  }
+
+  return {
+    progress: Math.max(0, Math.min(100, calculatedProgress)),
+    status: nextStatus
+  };
+};
+
 export default function ProjectDetail({ 
   project, 
   onBack, 
@@ -1249,14 +1278,58 @@ export default function ProjectDetail({
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {project.status === 'planning' ? (
-            <span className="badge badge-planning">Planificación</span>
-          ) : project.status === 'active' ? (
-            <span className="badge badge-progress">En Obra</span>
-          ) : project.status === 'halted' ? (
-            <span className="badge badge-halted">Detenido</span>
+          {userRole !== 'viewer' && userRole !== 'client' && !isDesign ? (
+            <select
+              className="badge"
+              style={{
+                cursor: 'pointer',
+                border: '1px solid var(--border-glass-active)',
+                background: project.status === 'planning' ? 'rgba(56, 189, 248, 0.15)' :
+                            project.status === 'active' ? 'rgba(16, 185, 129, 0.15)' :
+                            project.status === 'halted' ? 'rgba(244, 63, 94, 0.15)' :
+                            'rgba(167, 139, 250, 0.15)',
+                color: project.status === 'planning' ? 'var(--primary-cyan)' :
+                       project.status === 'active' ? 'var(--primary-teal)' :
+                       project.status === 'halted' ? 'var(--primary-red)' :
+                       '#a78bfa',
+                fontWeight: 700,
+                padding: '6px 12px',
+                borderRadius: '8px'
+              }}
+              value={project.status || 'planning'}
+              onChange={async (e) => {
+                const newStatus = e.target.value;
+                let newProgress = project.progress;
+                if (newStatus === 'completed' && newProgress < 100) {
+                  newProgress = 100;
+                } else if (newStatus === 'planning' && newProgress > 0) {
+                  // Keep as is or confirm
+                } else if (newStatus === 'active' && newProgress === 0) {
+                  newProgress = 5; // Initial advancement when marked in obra
+                }
+                await onUpdate({
+                  ...project,
+                  status: newStatus,
+                  progress: newProgress
+                });
+              }}
+              title="Cambiar estado general de la obra"
+            >
+              <option value="planning" style={{ background: '#1e293b', color: '#fff' }}>Planificación</option>
+              <option value="active" style={{ background: '#1e293b', color: '#fff' }}>En Obra / En Avance</option>
+              <option value="halted" style={{ background: '#1e293b', color: '#fff' }}>Detenido</option>
+              <option value="completed" style={{ background: '#1e293b', color: '#fff' }}>Terminado (100%)</option>
+            </select>
           ) : (
-            <span className="badge badge-completed">Terminado</span>
+            project.status === 'planning' ? (
+              <span className="badge badge-planning">Planificación</span>
+            ) : project.status === 'active' ? (
+              <span className="badge badge-progress">En Obra</span>
+            ) : project.status === 'halted' ? (
+              <span className="badge badge-halted">Detenido</span>
+            ) : (
+              <span className="badge badge-completed">Terminado</span>
+            )
           )}
         </div>
       </div>
@@ -1422,7 +1495,17 @@ export default function ProjectDetail({
           <div className="glass-panel" style={{ padding: '20px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-around', gap: '20px' }}>
             <div style={{ textAlign: 'center' }}>
               <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '5px' }}>Progreso Físico</div>
-              <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--primary-cyan)' }}>{project.progress}%</div>
+              {(() => {
+                const phaseProg = (project.phases && Array.isArray(project.phases) && project.phases.length > 0)
+                  ? Math.round(project.phases.reduce((acc, p) => acc + (Number(p.progress) || 0), 0) / project.phases.length)
+                  : (project.status === 'completed' ? 100 : (Number(project.progress) || 0));
+                const progVal = Math.max(0, Math.min(100, phaseProg));
+                return (
+                  <div style={{ fontSize: '1.8rem', fontWeight: 800, color: progVal === 100 ? '#10b981' : 'var(--primary-cyan)' }}>
+                    {progVal}%
+                  </div>
+                );
+              })()}
             </div>
             <div style={{ borderLeft: '1px solid var(--border-glass)' }}></div>
             {userRole === 'client' || isDesign ? (
@@ -1491,8 +1574,25 @@ export default function ProjectDetail({
                          {/* Actividad */}
                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                            <div 
-                             style={{ display: 'flex', alignItems: 'center', cursor: 'default', marginTop: '2px' }}
-                             title={phase.progress === 100 ? "Completada" : "En progreso"}
+                             style={{ 
+                               display: 'flex', 
+                               alignItems: 'center', 
+                               cursor: (userRole !== 'viewer' && userRole !== 'client') ? 'pointer' : 'default', 
+                               marginTop: '2px' 
+                             }}
+                             onClick={async () => {
+                               if (userRole === 'viewer' || userRole === 'client') return;
+                               const newProgress = phase.progress === 100 ? 0 : 100;
+                               const updatedPhases = (project.phases || []).map(p => p.id === phase.id ? { ...p, progress: newProgress } : p);
+                               const { progress: autoProgress, status: autoStatus } = calculateProjectProgressAndStatus(project, updatedPhases);
+                               await onUpdate({
+                                 ...project,
+                                 phases: updatedPhases,
+                                 progress: autoProgress,
+                                 status: autoStatus
+                               });
+                             }}
+                             title={phase.progress === 100 ? "Marcar como incompleta" : "Marcar como completada (100%)"}
                            >
                              {phase.progress === 100 ? (
                                <CheckSquare size={18} style={{ color: 'var(--primary-teal)' }} />
@@ -1500,7 +1600,7 @@ export default function ProjectDetail({
                                <div style={{ width: '16px', height: '16px', border: '2px solid var(--text-muted)', borderRadius: '3px' }}></div>
                              )}
                            </div>
-                           <div>
+                           <div style={{ flex: 1 }}>
                              <div style={{ 
                                fontWeight: 600, 
                                fontSize: '0.95rem',
@@ -1509,22 +1609,56 @@ export default function ProjectDetail({
                              }}>
                                {phase.name}
                              </div>
-                             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                               <User size={10} /> {project.managerName || 'Sin asignar'}
+                             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                               <span><User size={10} /> {project.managerName || 'Sin asignar'}</span>
+                               <span style={{ color: 'var(--primary-cyan)', fontWeight: 600 }}>• Avance: {phase.progress || 0}%</span>
                              </div>
                            </div>
                          </div>
                          
                          {/* Estado */}
                          <div>
-                           {phase.progress === 100 ? (
-                             <span style={{ display: 'inline-block', background: 'rgba(45, 212, 191, 0.15)', color: 'var(--primary-teal)', padding: '4px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600, border: '1px solid rgba(45, 212, 191, 0.2)' }}>
-                               Completada
-                             </span>
+                           {userRole !== 'viewer' && userRole !== 'client' ? (
+                             <button
+                               type="button"
+                               style={{
+                                 background: phase.progress === 100 ? 'rgba(45, 212, 191, 0.15)' : 'rgba(56, 189, 248, 0.15)',
+                                 color: phase.progress === 100 ? 'var(--primary-teal)' : 'var(--primary-cyan)',
+                                 padding: '4px 10px',
+                                 borderRadius: '12px',
+                                 fontSize: '0.75rem',
+                                 fontWeight: 600,
+                                 border: phase.progress === 100 ? '1px solid rgba(45, 212, 191, 0.2)' : '1px solid rgba(56, 189, 248, 0.2)',
+                                 cursor: 'pointer'
+                               }}
+                               onClick={async () => {
+                                 const input = window.prompt(`Actualizar porcentaje de avance para "${phase.name}" (0-100):`, phase.progress || 0);
+                                 if (input !== null && input.trim() !== '' && !isNaN(input)) {
+                                   const val = Math.max(0, Math.min(100, parseInt(input)));
+                                   const updatedPhases = (project.phases || []).map(p => p.id === phase.id ? { ...p, progress: val } : p);
+                                   const { progress: autoProgress, status: autoStatus } = calculateProjectProgressAndStatus(project, updatedPhases);
+                                   await onUpdate({
+                                     ...project,
+                                     phases: updatedPhases,
+                                     progress: autoProgress,
+                                     status: autoStatus
+                                   });
+                                 }
+                               }}
+                               title="Clic para editar porcentaje de avance"
+                             >
+                               {phase.progress === 100 ? 'Completada (100%)' : `${phase.progress || 0}% En progreso`}
+                             </button>
                            ) : (
-                             <span style={{ display: 'inline-block', background: 'rgba(56, 189, 248, 0.15)', color: 'var(--primary-cyan)', padding: '4px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600, border: '1px solid rgba(56, 189, 248, 0.2)' }}>
-                               En progreso
-                             </span>
+                             phase.progress === 100 ? (
+                               <span style={{ display: 'inline-block', background: 'rgba(45, 212, 191, 0.15)', color: 'var(--primary-teal)', padding: '4px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600, border: '1px solid rgba(45, 212, 191, 0.2)' }}>
+                                 Completada
+                               </span>
+                             ) : (
+                               <span style={{ display: 'inline-block', background: 'rgba(56, 189, 248, 0.15)', color: 'var(--primary-cyan)', padding: '4px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600, border: '1px solid rgba(56, 189, 248, 0.2)' }}>
+                                 {phase.progress || 0}% En progreso
+                               </span>
+                             )
                            )}
                          </div>
                          
@@ -3125,7 +3259,13 @@ export default function ProjectDetail({
                             if (userRole === 'viewer' || userRole === 'client') return;
                             const newProgress = phase.progress === 100 ? 0 : 100;
                             const updatedPhases = project.phases.map(p => p.id === phase.id ? { ...p, progress: newProgress } : p);
-                            await onUpdate({ ...project, phases: updatedPhases });
+                            const { progress: autoProgress, status: autoStatus } = calculateProjectProgressAndStatus(project, updatedPhases);
+                            await onUpdate({
+                              ...project,
+                              phases: updatedPhases,
+                              progress: autoProgress,
+                              status: autoStatus
+                            });
                           }}
                           title={phase.progress === 100 ? "Marcar como incompleta" : "Marcar como terminada (100%)"}
                         >
@@ -3157,7 +3297,13 @@ export default function ProjectDetail({
                               if (input !== null && input.trim() !== '' && !isNaN(input)) {
                                 const val = Math.max(0, Math.min(100, parseInt(input)));
                                 const updatedPhases = project.phases.map(p => p.id === phase.id ? { ...p, progress: val } : p);
-                                await onUpdate({ ...project, phases: updatedPhases });
+                                const { progress: autoProgress, status: autoStatus } = calculateProjectProgressAndStatus(project, updatedPhases);
+                                await onUpdate({
+                                  ...project,
+                                  phases: updatedPhases,
+                                  progress: autoProgress,
+                                  status: autoStatus
+                                });
                               }
                             }}
                           >
@@ -4938,8 +5084,7 @@ export default function ProjectDetail({
           project={project}
           onClose={() => handleToggleEditProject(false)}
           onSave={async (updatedProj) => {
-            await onUpdate(updatedProj);
-            handleToggleEditProject(false);
+            await onUpdate(updatedProj, { rethrow: true, keepModalOpen: true, silent: true });
           }}
         />
       )}
@@ -5204,7 +5349,13 @@ export default function ProjectDetail({
                     alert('Por favor dale un nombre a todas las fases.');
                     return;
                   }
-                  await onUpdate({ ...project, phases: tempPhases });
+                  const { progress: autoProgress, status: autoStatus } = calculateProjectProgressAndStatus(project, tempPhases);
+                  await onUpdate({
+                    ...project,
+                    phases: tempPhases,
+                    progress: autoProgress,
+                    status: autoStatus
+                  });
                   setShowPhaseManager(false);
                 }}
               >

@@ -24,11 +24,14 @@ const base64ToBlob = (base64Str) => {
   }
 };
 
+// Avoid repeated Storage round-trips if the optional 'habitech-media' bucket is not created yet
+let storageBucketUnavailable = false;
+
 // Upload helper to upload image/video/doc base64 to Supabase Storage.
 // Falls back to returning the base64 string on failure (e.g. if bucket doesn't exist).
 export const uploadFileToStorage = async (path, base64Str) => {
-  if (!base64Str || !base64Str.startsWith('data:')) {
-    return base64Str; // Already a URL or not a base64 string
+  if (!base64Str || !base64Str.startsWith('data:') || storageBucketUnavailable) {
+    return base64Str; // Already a URL, not a base64 string, or bucket unavailable
   }
 
   if (window.setGlobalLoading) window.setGlobalLoading(true);
@@ -51,6 +54,10 @@ export const uploadFileToStorage = async (path, base64Str) => {
       });
 
     if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('bucket not found') || error.statusCode === '404' || error.status === 404) {
+        storageBucketUnavailable = true;
+      }
       console.warn('Storage upload warning (create a public bucket "habitech-media" in Supabase Storage dashboard to activate):', error);
       return base64Str; // Graceful fallback
     }
@@ -119,13 +126,13 @@ const mapTransactionToSnake = (t) => {
   if (!t) return null;
   const res = {
     id: t.id,
-    project_id: t.projectId === 'general' ? null : t.projectId,
-    project_name: t.projectName,
+    project_id: t.projectId === 'general' ? null : (t.projectId || null),
+    project_name: t.projectName || 'General',
     type: t.type,
-    category: t.category,
-    description: t.description,
-    amount: t.amount,
-    date: t.date,
+    category: t.category || 'general',
+    description: t.description || '',
+    amount: Number(t.amount) || 0,
+    date: t.date || new Date().toISOString().split('T')[0],
     personnel_id: t.personnelId || null,
     personnel_name: t.personnelName || null
   };
@@ -195,19 +202,19 @@ const mapProjectToSnake = (p) => {
     id: p.id,
     name: p.name,
     client_name: p.clientName,
-    client_phone: p.clientPhone,
-    client_email: p.clientEmail,
+    client_phone: p.clientPhone || null,
+    client_email: p.clientEmail || null,
     client_document_id: p.clientDocumentId || null,
-    location: p.location,
-    status: p.status,
-    total_cost: p.totalCost,
-    start_date: p.startDate,
-    end_date: p.endDate,
-    progress: p.progress,
-    budget_items: p.budgetItems,
-    payment_plan: p.paymentPlan,
-    manager_name: p.managerName,
-    manager_phone: p.managerPhone,
+    location: p.location || { lat: 6.2518, lng: -75.5636, address: 'Medellín, Colombia' },
+    status: p.status || 'planning',
+    total_cost: Number(p.totalCost) || 0,
+    start_date: p.startDate || null,
+    end_date: p.endDate || null,
+    progress: Math.round(Number(p.progress) || 0),
+    budget_items: p.budgetItems || [],
+    payment_plan: p.paymentPlan || [],
+    manager_name: p.managerName || null,
+    manager_phone: p.managerPhone || null,
     phases: p.phases || [],
     contacts: p.contacts || [],
     notes: p.notes || []
@@ -361,24 +368,99 @@ export const seedMockData = async () => {
   }
 };
 
+// Adaptive batch fetcher to prevent PostgreSQL 57014 statement timeouts
+// when tables contain large Base64 blobs (e.g. receipt_base64, payment_plan files, portfolio images).
+const fetchRowsInBatches = async (tableName, { batchSize = 5, orderBy = null, lightSelect = null } = {}) => {
+  let idQuery = supabase.from(tableName).select('id');
+  if (orderBy) {
+    idQuery = idQuery.order(orderBy.column, { ascending: orderBy.ascending ?? false });
+  }
+  const { data: idRows, error: idError } = await idQuery;
+  if (idError) throw idError;
+  if (!idRows || idRows.length === 0) return [];
+
+  const allIds = idRows.map(r => r.id);
+  const allRows = [];
+
+  for (let i = 0; i < allIds.length; i += batchSize) {
+    const chunkIds = allIds.slice(i, i + batchSize);
+    const { data: chunkData, error: chunkError } = await supabase
+      .from(tableName)
+      .select('*')
+      .in('id', chunkIds);
+
+    if (!chunkError && chunkData) {
+      allRows.push(...chunkData);
+      continue;
+    }
+
+    // If a batch hits statement timeout (57014) or payload limit, fall back to fetching 1 by 1
+    console.warn(`Batch fetch fallback (${tableName}, chunk ${i}-${i + chunkIds.length}):`, chunkError?.code || chunkError?.message);
+    for (const singleId of chunkIds) {
+      const { data: singleRow, error: singleErr } = await supabase
+        .from(tableName)
+        .select('*')
+        .eq('id', singleId)
+        .maybeSingle();
+
+      if (!singleErr && singleRow) {
+        allRows.push(singleRow);
+      } else if (lightSelect) {
+        // Last-resort fallback excluding giant blob column so financial/project metadata is never lost
+        console.warn(`Single row heavy fallback (${tableName}, id=${singleId}):`, singleErr?.code || singleErr?.message);
+        const { data: lightRow, error: lightErr } = await supabase
+          .from(tableName)
+          .select(lightSelect)
+          .eq('id', singleId)
+          .maybeSingle();
+        if (!lightErr && lightRow) {
+          allRows.push(lightRow);
+        }
+      } else {
+        console.warn(`Skipping unreadable row (${tableName}, id=${singleId}):`, singleErr?.code || singleErr?.message);
+      }
+    }
+  }
+
+  // Preserve original ID ordering
+  const rowMap = new Map(allRows.map(r => [r.id, r]));
+  return allIds.map(id => rowMap.get(id)).filter(Boolean);
+};
+
 // Generic Accessors
 export const getAll = async (tableName) => {
-  const { data, error } = await supabase
+  let data;
+
+  if (tableName === 'projects') {
+    data = await fetchRowsInBatches('projects', {
+      batchSize: 4,
+      lightSelect: 'id,name,client_name,client_phone,client_email,client_document_id,location,status,total_cost,start_date,end_date,progress,budget_items,manager_name,manager_phone,phases,contacts,notes,created_at'
+    });
+    return data.map(mapProjectToCamel);
+  }
+
+  if (tableName === 'transactions') {
+    data = await fetchRowsInBatches('transactions', {
+      batchSize: 12,
+      lightSelect: 'id,project_id,project_name,type,category,description,amount,date,created_at'
+    });
+    return data.map(mapTransactionToCamel);
+  }
+
+  if (tableName === 'personnel') {
+    data = await fetchRowsInBatches('personnel', {
+      batchSize: 10,
+      lightSelect: 'id,name,document_id,phone_1,phone_2,job_title,created_at'
+    });
+    return data.map(mapPersonnelToCamel);
+  }
+
+  const { data: rawData, error } = await supabase
     .from(tableName)
     .select('*');
 
   if (error) throw error;
-  
-  if (tableName === 'projects') {
-    return data.map(mapProjectToCamel);
-  }
-  if (tableName === 'transactions') {
-    return data.map(mapTransactionToCamel);
-  }
-  if (tableName === 'personnel') {
-    return data.map(mapPersonnelToCamel);
-  }
-  return data;
+  return rawData;
 };
 
 export const saveItem = async (tableName, item) => {
@@ -386,9 +468,23 @@ export const saveItem = async (tableName, item) => {
   try {
     let itemToSave = item;
     if (tableName === 'projects') {
-      itemToSave = mapProjectToSnake(item);
+      // Upload any inline Base64 payment receipts to Storage to keep projects table lightweight
+      const processedPlan = item.paymentPlan
+        ? await processPaymentPlanFiles(item.paymentPlan, item.id)
+        : [];
+      itemToSave = mapProjectToSnake({
+        ...item,
+        paymentPlan: processedPlan
+      });
     } else if (tableName === 'transactions') {
-      itemToSave = mapTransactionToSnake(item);
+      let receiptUrl = item.receiptBase64;
+      if (receiptUrl && typeof receiptUrl === 'string' && receiptUrl.startsWith('data:')) {
+        receiptUrl = await uploadFileToStorage(`receipts/${item.projectId || 'general'}`, receiptUrl);
+      }
+      itemToSave = mapTransactionToSnake({
+        ...item,
+        receiptBase64: receiptUrl
+      });
     } else if (tableName === 'personnel') {
       let docUrl = item.documentBase64;
       let arlUrl = item.arlBase64;
@@ -405,10 +501,11 @@ export const saveItem = async (tableName, item) => {
       });
     }
 
+    // Only select('id') on upsert response to avoid transmitting large JSON/base64 payloads back
     const { data, error } = await supabase
       .from(tableName)
       .upsert(itemToSave)
-      .select();
+      .select('id');
 
     if (error) throw error;
     return data;
@@ -571,19 +668,19 @@ export const deleteUser = async (email) => {
 // --- Portfolio Management Services ---
 
 export const getPortfolio = async () => {
-  const { data, error } = await supabase
-    .from('portfolio')
-    .select('*')
-    .order('created_at', { ascending: false });
+  const data = await fetchRowsInBatches('portfolio', {
+    batchSize: 3,
+    orderBy: { column: 'created_at', ascending: false },
+    lightSelect: 'id,code,title,description,video_url,construction_systems,built_area,lot_area,created_at'
+  });
 
-  if (error) throw error;
   return data.map(item => ({
     id: item.id,
     code: item.code,
     title: item.title,
     description: item.description,
-    mainImage: item.main_image,
-    blueprintImage: item.blueprint_image,
+    mainImage: item.main_image || '',
+    blueprintImage: item.blueprint_image || '',
     otherImages: item.other_images || [],
     videoUrl: item.video_url || '',
     constructionSystems: item.construction_systems || [],
