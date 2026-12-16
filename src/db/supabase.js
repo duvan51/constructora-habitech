@@ -1068,6 +1068,387 @@ export const deleteDirectoryContact = async (id) => {
   return true;
 };
 
+// ============================================================================
+// REAL ESTATE / ADMINISTRADOR INMOBILIARIO SERVICES (Proyectos, Lotes, Ventas)
+// ============================================================================
+
+const RE_PROJECTS_KEY = 'habitech_re_projects';
+const RE_UNITS_KEY = 'habitech_re_units';
+const RE_SALES_KEY = 'habitech_re_sales';
+
+const readLocalList = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {
+    console.warn('Error reading local key:', key, e);
+  }
+  return [];
+};
+
+const writeLocalList = (key, list) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch (e) {
+    console.warn('Error writing local key:', key, e);
+  }
+};
+
+const mapReProjectToCamel = (p) => ({
+  id: p.id,
+  name: p.name || '',
+  location: p.location || '',
+  city: p.city || '',
+  totalArea: parseFloat(p.total_area ?? p.totalArea) || 0,
+  acquisitionCost: parseFloat(p.acquisition_cost ?? p.acquisitionCost) || 0,
+  description: p.description || '',
+  coverImage: p.cover_image ?? p.coverImage ?? '',
+  masterPlanImage: p.master_plan_image ?? p.masterPlanImage ?? '',
+  status: p.status || 'active',
+  createdAt: p.created_at || p.createdAt || new Date().toISOString()
+});
+
+const mapReUnitToCamel = (u) => ({
+  id: u.id,
+  projectId: u.project_id ?? u.projectId ?? null,
+  projectName: u.project_name ?? u.projectName ?? '',
+  unitType: u.unit_type ?? u.unitType ?? 'lote',
+  code: u.code || '',
+  name: u.name || '',
+  areaM2: parseFloat(u.area_m2 ?? u.areaM2) || 0,
+  location: u.location || '',
+  costPrice: parseFloat(u.cost_price ?? u.costPrice) || 0,
+  salePrice: parseFloat(u.sale_price ?? u.salePrice) || 0,
+  commissionPercent: parseFloat(u.commission_percent ?? u.commissionPercent) || 0,
+  status: u.status || 'available',
+  images: Array.isArray(u.images) ? u.images : [],
+  mapX: u.map_x !== undefined && u.map_x !== null ? Number(u.map_x) : (u.mapX !== undefined && u.mapX !== null ? Number(u.mapX) : null),
+  mapY: u.map_y !== undefined && u.map_y !== null ? Number(u.map_y) : (u.mapY !== undefined && u.mapY !== null ? Number(u.mapY) : null),
+  notes: u.notes || '',
+  createdAt: u.created_at || u.createdAt || new Date().toISOString()
+});
+
+const mapReSaleToCamel = (s) => ({
+  id: s.id,
+  unitId: s.unit_id ?? s.unitId ?? '',
+  projectId: s.project_id ?? s.projectId ?? null,
+  projectName: s.project_name ?? s.projectName ?? '',
+  unitCode: s.unit_code ?? s.unitCode ?? '',
+  unitName: s.unit_name ?? s.unitName ?? '',
+  unitType: s.unit_type ?? s.unitType ?? 'lote',
+  buyerName: s.buyer_name ?? s.buyerName ?? '',
+  buyerDocument: s.buyer_document ?? s.buyerDocument ?? '',
+  buyerPhone: s.buyer_phone ?? s.buyerPhone ?? '',
+  buyerEmail: s.buyer_email ?? s.buyerEmail ?? '',
+  sellerName: s.seller_name ?? s.sellerName ?? '',
+  sellerEmail: s.seller_email ?? s.sellerEmail ?? '',
+  commissionPercent: parseFloat(s.commission_percent ?? s.commissionPercent) || 0,
+  commissionAmount: parseFloat(s.commission_amount ?? s.commissionAmount) || 0,
+  costPrice: parseFloat(s.cost_price ?? s.costPrice) || 0,
+  salePrice: parseFloat(s.sale_price ?? s.salePrice) || 0,
+  paymentMode: s.payment_mode ?? s.paymentMode ?? 'credit',
+  downPayment: parseFloat(s.down_payment ?? s.downPayment) || 0,
+  financedAmount: parseFloat(s.financed_amount ?? s.financedAmount) || 0,
+  interestRate: parseFloat(s.interest_rate ?? s.interestRate) || 0,
+  interestType: s.interest_type ?? s.interestType ?? 'none',
+  totalInterest: parseFloat(s.total_interest ?? s.totalInterest) || 0,
+  totalToPay: parseFloat(s.total_to_pay ?? s.totalToPay) || 0,
+  installmentsCount: parseInt(s.installments_count ?? s.installmentsCount, 10) || 1,
+  frequency: s.frequency || 'monthly',
+  startDate: s.start_date ?? s.startDate ?? '',
+  installments: Array.isArray(s.installments) ? s.installments : [],
+  status: s.status || 'active',
+  notes: s.notes || '',
+  createdAt: s.created_at || s.createdAt || new Date().toISOString()
+});
+
+const processRealEstateInstallmentFiles = async (installments, saleId) => {
+  if (!Array.isArray(installments)) return [];
+  return Promise.all(
+    installments.map(async (corte) => {
+      if (!Array.isArray(corte.payments) || corte.payments.length === 0) return corte;
+      const updatedPayments = await Promise.all(
+        corte.payments.map(async (pay) => {
+          if (pay.receiptBase64 && typeof pay.receiptBase64 === 'string' && pay.receiptBase64.startsWith('data:')) {
+            const url = await uploadFileToStorage(`real_estate/${saleId}`, pay.receiptBase64);
+            return { ...pay, receiptBase64: url };
+          }
+          return pay;
+        })
+      );
+      return { ...corte, payments: updatedPayments };
+    })
+  );
+};
+
+// --- Real Estate Projects ---
+export const getRealEstateProjects = async () => {
+  try {
+    const data = await fetchRowsInBatches('real_estate_projects', {
+      batchSize: 15,
+      orderBy: { column: 'created_at', ascending: false }
+    });
+    const mapped = data.map(mapReProjectToCamel);
+    writeLocalList(RE_PROJECTS_KEY, mapped);
+    return mapped;
+  } catch (err) {
+    console.warn('Supabase real_estate_projects fallback to local cache:', err?.message || err);
+    return readLocalList(RE_PROJECTS_KEY).map(mapReProjectToCamel);
+  }
+};
+
+export const saveRealEstateProject = async (project) => {
+  const id = project.id || `re_proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  let coverImage = project.coverImage || '';
+  let masterPlanImage = project.masterPlanImage || '';
+  if (coverImage && coverImage.startsWith('data:')) {
+    coverImage = await uploadFileToStorage(`real_estate/projects/${id}/cover`, coverImage);
+  }
+  if (masterPlanImage && masterPlanImage.startsWith('data:')) {
+    masterPlanImage = await uploadFileToStorage(`real_estate/projects/${id}/master_plan`, masterPlanImage);
+  }
+
+  const normalized = mapReProjectToCamel({ ...project, id, coverImage, masterPlanImage });
+  const list = readLocalList(RE_PROJECTS_KEY);
+  const idx = list.findIndex(p => p.id === id);
+  if (idx >= 0) list[idx] = normalized;
+  else list.unshift(normalized);
+  writeLocalList(RE_PROJECTS_KEY, list);
+
+  const row = {
+    id,
+    name: normalized.name,
+    location: normalized.location,
+    city: normalized.city,
+    total_area: normalized.totalArea,
+    acquisition_cost: normalized.acquisitionCost,
+    description: normalized.description,
+    cover_image: normalized.coverImage || null,
+    master_plan_image: normalized.masterPlanImage || null,
+    status: normalized.status,
+    updated_at: new Date().toISOString()
+  };
+
+  try {
+    const { error } = await supabase.from('real_estate_projects').upsert(row).select('id');
+    if (error) console.warn('Could not save real_estate_project to Supabase (saved locally):', error.message);
+  } catch (err) {
+    console.warn('Supabase saveRealEstateProject error (saved locally):', err);
+  }
+  return normalized;
+};
+
+export const deleteRealEstateProject = async (id) => {
+  const list = readLocalList(RE_PROJECTS_KEY).filter(p => p.id !== id);
+  writeLocalList(RE_PROJECTS_KEY, list);
+  try {
+    const { error } = await supabase.from('real_estate_projects').delete().eq('id', id);
+    if (error) console.warn('Could not delete real_estate_project from Supabase:', error.message);
+  } catch (err) {
+    console.warn('Supabase deleteRealEstateProject error:', err);
+  }
+  return true;
+};
+
+// --- Real Estate Units (Lotes & Propiedades Independientes) ---
+export const getRealEstateUnits = async () => {
+  try {
+    const data = await fetchRowsInBatches('real_estate_units', {
+      batchSize: 25,
+      orderBy: { column: 'created_at', ascending: false }
+    });
+    const mapped = data.map(mapReUnitToCamel);
+    writeLocalList(RE_UNITS_KEY, mapped);
+    return mapped;
+  } catch (err) {
+    console.warn('Supabase real_estate_units fallback to local cache:', err?.message || err);
+    return readLocalList(RE_UNITS_KEY).map(mapReUnitToCamel);
+  }
+};
+
+export const saveRealEstateUnit = async (unit) => {
+  const id = unit.id || `re_unit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const rawImages = Array.isArray(unit.images) ? unit.images : [];
+  const processedImages = await Promise.all(
+    rawImages.map(async (img) => {
+      if (typeof img === 'string' && img.startsWith('data:')) {
+        return await uploadFileToStorage(`real_estate/units/${id}`, img);
+      }
+      return img;
+    })
+  );
+
+  const normalized = mapReUnitToCamel({ ...unit, id, images: processedImages });
+  const list = readLocalList(RE_UNITS_KEY);
+  const idx = list.findIndex(u => u.id === id);
+  if (idx >= 0) list[idx] = normalized;
+  else list.unshift(normalized);
+  writeLocalList(RE_UNITS_KEY, list);
+
+  const row = {
+    id,
+    project_id: normalized.projectId || null,
+    project_name: normalized.projectName || '',
+    unit_type: normalized.unitType,
+    code: normalized.code,
+    name: normalized.name,
+    area_m2: normalized.areaM2,
+    location: normalized.location,
+    cost_price: normalized.costPrice,
+    sale_price: normalized.salePrice,
+    commission_percent: normalized.commissionPercent,
+    status: normalized.status,
+    images: normalized.images,
+    map_x: normalized.mapX,
+    map_y: normalized.mapY,
+    notes: normalized.notes,
+    updated_at: new Date().toISOString()
+  };
+
+  try {
+    const { error } = await supabase.from('real_estate_units').upsert(row).select('id');
+    if (error) console.warn('Could not save real_estate_unit to Supabase (saved locally):', error.message);
+  } catch (err) {
+    console.warn('Supabase saveRealEstateUnit error (saved locally):', err);
+  }
+  return normalized;
+};
+
+export const saveRealEstateUnitsBulk = async (units) => {
+  const normalizedList = units.map((u, idx) =>
+    mapReUnitToCamel({
+      ...u,
+      id: u.id || `re_unit_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`
+    })
+  );
+  const existing = readLocalList(RE_UNITS_KEY);
+  const map = new Map(existing.map(item => [item.id, item]));
+  normalizedList.forEach(item => map.set(item.id, item));
+  writeLocalList(RE_UNITS_KEY, Array.from(map.values()));
+
+  const rows = normalizedList.map(u => ({
+    id: u.id,
+    project_id: u.projectId || null,
+    project_name: u.projectName || '',
+    unit_type: u.unitType,
+    code: u.code,
+    name: u.name,
+    area_m2: u.areaM2,
+    location: u.location,
+    cost_price: u.costPrice,
+    sale_price: u.salePrice,
+    commission_percent: u.commissionPercent,
+    status: u.status,
+    notes: u.notes,
+    updated_at: new Date().toISOString()
+  }));
+
+  try {
+    const { error } = await supabase.from('real_estate_units').upsert(rows).select('id');
+    if (error) console.warn('Could not bulk save real_estate_units to Supabase (saved locally):', error.message);
+  } catch (err) {
+    console.warn('Supabase saveRealEstateUnitsBulk error (saved locally):', err);
+  }
+  return normalizedList;
+};
+
+export const deleteRealEstateUnit = async (id) => {
+  const list = readLocalList(RE_UNITS_KEY).filter(u => u.id !== id);
+  writeLocalList(RE_UNITS_KEY, list);
+  try {
+    const { error } = await supabase.from('real_estate_units').delete().eq('id', id);
+    if (error) console.warn('Could not delete real_estate_unit from Supabase:', error.message);
+  } catch (err) {
+    console.warn('Supabase deleteRealEstateUnit error:', err);
+  }
+  return true;
+};
+
+// --- Real Estate Sales & Credit Schedules (Cortes) ---
+export const getRealEstateSales = async () => {
+  try {
+    const data = await fetchRowsInBatches('real_estate_sales', {
+      batchSize: 10,
+      orderBy: { column: 'created_at', ascending: false }
+    });
+    const mapped = data.map(mapReSaleToCamel);
+    writeLocalList(RE_SALES_KEY, mapped);
+    return mapped;
+  } catch (err) {
+    console.warn('Supabase real_estate_sales fallback to local cache:', err?.message || err);
+    return readLocalList(RE_SALES_KEY).map(mapReSaleToCamel);
+  }
+};
+
+export const saveRealEstateSale = async (sale) => {
+  const id = sale.id || `re_sale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const processedInstallments = await processRealEstateInstallmentFiles(sale.installments || [], id);
+  const normalized = mapReSaleToCamel({ ...sale, id, installments: processedInstallments });
+
+  const list = readLocalList(RE_SALES_KEY);
+  const idx = list.findIndex(s => s.id === id);
+  if (idx >= 0) list[idx] = normalized;
+  else list.unshift(normalized);
+  writeLocalList(RE_SALES_KEY, list);
+
+  const row = {
+    id,
+    unit_id: normalized.unitId,
+    project_id: normalized.projectId || null,
+    project_name: normalized.projectName || '',
+    unit_code: normalized.unitCode,
+    unit_name: normalized.unitName,
+    unit_type: normalized.unitType,
+    buyer_name: normalized.buyerName,
+    buyer_document: normalized.buyerDocument,
+    buyer_phone: normalized.buyerPhone,
+    buyer_email: normalized.buyerEmail,
+    seller_name: normalized.sellerName,
+    seller_email: normalized.sellerEmail,
+    commission_percent: normalized.commissionPercent,
+    commission_amount: normalized.commissionAmount,
+    cost_price: normalized.costPrice,
+    sale_price: normalized.salePrice,
+    payment_mode: normalized.paymentMode,
+    down_payment: normalized.downPayment,
+    financed_amount: normalized.financedAmount,
+    interest_rate: normalized.interestRate,
+    interest_type: normalized.interestType,
+    total_interest: normalized.totalInterest,
+    total_to_pay: normalized.totalToPay,
+    installments_count: normalized.installmentsCount,
+    frequency: normalized.frequency,
+    start_date: normalized.startDate || null,
+    installments: normalized.installments,
+    status: normalized.status,
+    notes: normalized.notes,
+    updated_at: new Date().toISOString()
+  };
+
+  try {
+    const { error } = await supabase.from('real_estate_sales').upsert(row).select('id');
+    if (error) console.warn('Could not save real_estate_sale to Supabase (saved locally):', error.message);
+  } catch (err) {
+    console.warn('Supabase saveRealEstateSale error (saved locally):', err);
+  }
+  return normalized;
+};
+
+export const deleteRealEstateSale = async (id) => {
+  const list = readLocalList(RE_SALES_KEY).filter(s => s.id !== id);
+  writeLocalList(RE_SALES_KEY, list);
+  try {
+    const { error } = await supabase.from('real_estate_sales').delete().eq('id', id);
+    if (error) console.warn('Could not delete real_estate_sale from Supabase:', error.message);
+  } catch (err) {
+    console.warn('Supabase deleteRealEstateSale error:', err);
+  }
+  return true;
+};
+
 
 
 

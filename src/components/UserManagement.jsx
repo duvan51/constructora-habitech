@@ -123,6 +123,8 @@ export default function UserManagement({ currentUser }) {
       case 'disign':
       case 'design':
         return <span className="badge" style={{ background: 'rgba(168, 85, 247, 0.2)', color: '#c084fc', border: '1px solid rgba(168, 85, 247, 0.4)' }}>Diseño (Disign)</span>;
+      case 'seller':
+        return <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)' }}>Vendedor</span>;
       case 'viewer':
       default:
         return <span className="badge badge-planning" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fde047', borderColor: 'rgba(245, 158, 11, 0.3)' }}>Solo Ver</span>;
@@ -240,9 +242,15 @@ export default function UserManagement({ currentUser }) {
                 >
                   <option value="viewer">Solo Ver (Viewer)</option>
                   <option value="editor">Editar (Editor)</option>
+                  <option value="seller">Vendedor (Inmobiliaria y Lotes)</option>
                   <option value="disign">Diseño / Planos (Disign)</option>
                   <option value="admin">Administrador (Admin)</option>
                 </select>
+                {role === 'seller' && (
+                  <p style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '6px' }}>
+                    Acceso exclusivo al Administrador Inmobiliario: puede consultar lotes/propiedades, registrar ventas de contado o a crédito en cortes y recibir abonos de clientes.
+                  </p>
+                )}
                 {role === 'disign' && (
                   <p style={{ fontSize: '0.75rem', color: '#c084fc', marginTop: '6px' }}>
                     Permite subir y editar planos/documentos y ver la bitácora de avances. En el resumen solo ve el nombre del cliente, sin números telefónicos ni información contable.

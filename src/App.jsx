@@ -17,11 +17,13 @@ import TotalAdjustments from './components/TotalAdjustments';
 import FloatingProjectSwitcher from './components/FloatingProjectSwitcher';
 import Agenda from './components/Agenda';
 import ChequerasManager from './components/ChequerasManager';
+import RealEstateManager from './components/RealEstateManager';
 import { 
   seedMockData, 
   getAll, 
   saveItem, 
   deleteItem,
+  getUsers,
   getPortfolio,
   savePortfolioItem,
   deletePortfolioItem,
@@ -30,7 +32,17 @@ import {
   deleteAgendaEvent,
   getDirectoryContacts,
   saveDirectoryContact,
-  deleteDirectoryContact
+  deleteDirectoryContact,
+  getRealEstateProjects,
+  saveRealEstateProject,
+  deleteRealEstateProject,
+  getRealEstateUnits,
+  saveRealEstateUnit,
+  saveRealEstateUnitsBulk,
+  deleteRealEstateUnit,
+  getRealEstateSales,
+  saveRealEstateSale,
+  deleteRealEstateSale
 } from './db/supabase';
 import { HardHat, Plus, Search, Calendar, Landmark, Menu } from 'lucide-react';
 import Portfolio from './components/Portfolio';
@@ -56,6 +68,10 @@ export default function App() {
   const [personnel, setPersonnel] = useState([]);
   const [agendaEvents, setAgendaEvents] = useState([]);
   const [directoryContacts, setDirectoryContacts] = useState([]);
+  const [reProjects, setReProjects] = useState([]);
+  const [reUnits, setReUnits] = useState([]);
+  const [reSales, setReSales] = useState([]);
+  const [sellersList, setSellersList] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState(() => initialUrlState.current.projectId || null);
   const [projectSubTab, setProjectSubTab] = useState(() => initialUrlState.current.subTab || 'general');
   const [isEditingProject, setIsEditingProject] = useState(() => initialUrlState.current.isEditing || false);
@@ -240,6 +256,86 @@ export default function App() {
     } catch (contactErr) {
       console.warn('Directory contacts fetch issue:', contactErr);
     }
+
+    try {
+      const [allReProj, allReUnits, allReSales] = await Promise.all([
+        getRealEstateProjects(),
+        getRealEstateUnits(),
+        getRealEstateSales()
+      ]);
+      setReProjects(allReProj);
+      setReUnits(allReUnits);
+      setReSales(allReSales);
+    } catch (reErr) {
+      console.warn('Real estate fetch issue:', reErr);
+    }
+
+    try {
+      const allUsers = await getUsers();
+      setSellersList(allUsers.filter(u => ['seller', 'admin', 'editor'].includes(u.role)));
+    } catch (usersErr) {
+      console.warn('Users fetch issue:', usersErr);
+    }
+  };
+
+  // --- Real Estate Handlers ---
+  const handleSaveReProject = async (projData) => {
+    const saved = await saveRealEstateProject(projData);
+    setReProjects(prev => {
+      const exists = prev.some(p => p.id === saved.id);
+      return exists ? prev.map(p => (p.id === saved.id ? saved : p)) : [saved, ...prev];
+    });
+    window.showToast?.('Proyecto inmobiliario guardado', 'success');
+    return saved;
+  };
+
+  const handleDeleteReProject = async (id) => {
+    await deleteRealEstateProject(id);
+    setReProjects(prev => prev.filter(p => p.id !== id));
+    window.showToast?.('Proyecto inmobiliario eliminado', 'success');
+  };
+
+  const handleSaveReUnit = async (unitData) => {
+    const saved = await saveRealEstateUnit(unitData);
+    setReUnits(prev => {
+      const exists = prev.some(u => u.id === saved.id);
+      return exists ? prev.map(u => (u.id === saved.id ? saved : u)) : [saved, ...prev];
+    });
+    window.showToast?.('Lote / propiedad guardado correctamente', 'success');
+    return saved;
+  };
+
+  const handleSaveReUnitsBulk = async (unitsArray) => {
+    const savedList = await saveRealEstateUnitsBulk(unitsArray);
+    setReUnits(prev => {
+      const map = new Map(prev.map(u => [u.id, u]));
+      savedList.forEach(u => map.set(u.id, u));
+      return Array.from(map.values());
+    });
+    window.showToast?.(`${savedList.length} lotes creados exitosamente`, 'success');
+    return savedList;
+  };
+
+  const handleDeleteReUnit = async (id) => {
+    await deleteRealEstateUnit(id);
+    setReUnits(prev => prev.filter(u => u.id !== id));
+    window.showToast?.('Unidad eliminada', 'success');
+  };
+
+  const handleSaveReSale = async (saleData) => {
+    const saved = await saveRealEstateSale(saleData);
+    setReSales(prev => {
+      const exists = prev.some(s => s.id === saved.id);
+      return exists ? prev.map(s => (s.id === saved.id ? saved : s)) : [saved, ...prev];
+    });
+    window.showToast?.('Operación inmobiliaria guardada', 'success');
+    return saved;
+  };
+
+  const handleDeleteReSale = async (id) => {
+    await deleteRealEstateSale(id);
+    setReSales(prev => prev.filter(s => s.id !== id));
+    window.showToast?.('Venta eliminada', 'success');
   };
 
   const handleSaveAgendaEvent = async (eventData) => {
@@ -333,7 +429,10 @@ export default function App() {
     setCurrentUser(user);
     setIsLocked(false);
     localStorage.setItem('habitech_user_session', JSON.stringify(user));
-    if (user.role === 'client' || user.role === 'disign' || user.role === 'design') {
+    if (user.role === 'seller') {
+      setTab('realestate');
+      setSelectedProjectId(null);
+    } else if (user.role === 'client' || user.role === 'disign' || user.role === 'design') {
       setTab('projects');
       if (user.projectIds && user.projectIds.length === 1) {
         setSelectedProjectId(user.projectIds[0]);
@@ -706,6 +805,7 @@ export default function App() {
 
   const isClient = currentUser?.role === 'client';
   const isDesign = currentUser?.role === 'disign' || currentUser?.role === 'design';
+  const isSeller = currentUser?.role === 'seller';
   const clientProjects = isClient
     ? projects.filter(p => {
         const pDoc = String(p.clientDocumentId || '').trim();
@@ -715,8 +815,17 @@ export default function App() {
       })
     : projects;
 
-  // Auto-redirect client or design to projects tab and single project if applicable
+  // Auto-redirect client, design, or seller to their allowed tab
   useEffect(() => {
+    if (isSeller) {
+      if (currentTab !== 'realestate') {
+        setTab('realestate');
+      }
+      if (selectedProjectId) {
+        setSelectedProjectId(null);
+      }
+      return;
+    }
     if (isClient || isDesign) {
       if (currentTab !== 'projects') {
         setTab('projects');
@@ -725,7 +834,7 @@ export default function App() {
     if (isClient && clientProjects.length === 1 && !selectedProjectId) {
       setSelectedProjectId(clientProjects[0].id);
     }
-  }, [isClient, isDesign, currentTab, clientProjects.length, selectedProjectId]);
+  }, [isClient, isDesign, isSeller, currentTab, clientProjects.length, selectedProjectId]);
 
   const activeProject = (isClient ? clientProjects : projects).find(p => p.id === selectedProjectId);
 
@@ -1061,6 +1170,25 @@ export default function App() {
               />
             )}
 
+            {/* Real Estate / Administrador Inmobiliario View */}
+            {currentTab === 'realestate' && (
+              <RealEstateManager
+                reProjects={reProjects}
+                reUnits={reUnits}
+                reSales={reSales}
+                sellers={sellersList}
+                currentUser={currentUser}
+                onSaveProject={handleSaveReProject}
+                onDeleteProject={handleDeleteReProject}
+                onSaveUnit={handleSaveReUnit}
+                onSaveUnitsBulk={handleSaveReUnitsBulk}
+                onDeleteUnit={handleDeleteReUnit}
+                onSaveSale={handleSaveReSale}
+                onDeleteSale={handleDeleteReSale}
+                onRecordPaymentToLedger={logGlobalTransaction}
+              />
+            )}
+
             {/* Agenda de Obra, Citas y Directorio de Contactos View */}
             {currentTab === 'agenda' && (
               <Agenda 
@@ -1155,7 +1283,7 @@ export default function App() {
       </main>
 
       {/* FLOATING PROJECT QUICK SWITCHER */}
-      {currentUser && (
+      {currentUser && !isSeller && (
         <FloatingProjectSwitcher 
           projects={isClient ? clientProjects : projects}
           onSelectProject={(id) => handleOpenProject(id, 'general')}

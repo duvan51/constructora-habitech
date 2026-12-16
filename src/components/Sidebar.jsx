@@ -1,8 +1,9 @@
-import { Home, HardHat, DollarSign, Users, LogOut, X, Briefcase, Settings, CheckSquare, Calculator, UserCheck, Scale, Percent, Calendar, Landmark, Sun, Moon } from 'lucide-react';
+import { Home, HardHat, DollarSign, Users, LogOut, X, Briefcase, Settings, CheckSquare, Calculator, UserCheck, Scale, Percent, Calendar, Landmark, Sun, Moon, Building2 } from 'lucide-react';
 
 export default function Sidebar({ currentTab, setTab, projectCount, currentUser, onLogout, isOpen, onClose, theme = 'dark', onToggleTheme }) {
   const isClient = currentUser?.role === 'client';
   const isDesign = currentUser?.role === 'disign' || currentUser?.role === 'design';
+  const isSeller = currentUser?.role === 'seller';
 
   let menuItems = [];
   if (isClient) {
@@ -14,10 +15,15 @@ export default function Sidebar({ currentTab, setTab, projectCount, currentUser,
       { id: 'projects', name: 'Obras y Expedientes', icon: <HardHat size={18} />, count: projectCount },
       { id: 'agenda', name: 'Agenda de Citas', icon: <Calendar size={18} /> }
     ];
+  } else if (isSeller) {
+    menuItems = [
+      { id: 'realestate', name: 'Inmobiliaria y Lotes', icon: <Building2 size={18} /> }
+    ];
   } else {
     menuItems = [
       { id: 'dashboard', name: 'Panel de Control', icon: <Home size={18} /> },
       { id: 'projects', name: 'Obras y Proyectos', icon: <HardHat size={18} />, count: projectCount },
+      { id: 'realestate', name: 'Inmobiliaria y Lotes', icon: <Building2 size={18} /> },
       { id: 'agenda', name: 'Agenda de Obra', icon: <Calendar size={18} /> },
       { id: 'management', name: 'Gestión de Obras', icon: <CheckSquare size={18} /> },
       { id: 'personnel', name: 'Gestionar Personal', icon: <UserCheck size={18} /> },
@@ -44,6 +50,7 @@ export default function Sidebar({ currentTab, setTab, projectCount, currentUser,
     switch (role) {
       case 'admin': return 'Administrador';
       case 'editor': return 'Editor';
+      case 'seller': return 'Vendedor Inmobiliario';
       case 'disign':
       case 'design': return 'Diseño (Disign)';
       case 'viewer': return 'Solo Ver';

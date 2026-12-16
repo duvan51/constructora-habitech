@@ -267,5 +267,99 @@ CREATE TABLE IF NOT EXISTS contacts (
 ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "contacts_public_access" ON contacts FOR ALL USING (true) WITH CHECK (true);
 
+-- 11. Create Real Estate Projects Table (Proyectos Inmobiliarios / Parcelaciones / Loteos)
+CREATE TABLE IF NOT EXISTS real_estate_projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  location TEXT,
+  city TEXT,
+  total_area NUMERIC DEFAULT 0,
+  acquisition_cost NUMERIC NOT NULL DEFAULT 0,
+  description TEXT,
+  cover_image TEXT, -- Foto principal o render del proyecto
+  master_plan_image TEXT, -- Imagen del plano maestro / mapa interactivo de lotes
+  status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'sold_out' | 'paused'
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE real_estate_projects ADD COLUMN IF NOT EXISTS cover_image TEXT;
+ALTER TABLE real_estate_projects ADD COLUMN IF NOT EXISTS master_plan_image TEXT;
+
+ALTER TABLE real_estate_projects ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "real_estate_projects_public_access" ON real_estate_projects;
+CREATE POLICY "real_estate_projects_public_access" ON real_estate_projects FOR ALL USING (true) WITH CHECK (true);
+
+-- 12. Create Real Estate Units Table (Lotes de un proyecto o Propiedades/Casas independientes)
+CREATE TABLE IF NOT EXISTS real_estate_units (
+  id TEXT PRIMARY KEY,
+  project_id TEXT, -- NULL si es un lote/casa/propiedad independiente
+  project_name TEXT,
+  unit_type TEXT NOT NULL DEFAULT 'lote', -- 'lote' | 'casa' | 'apartamento' | 'finca' | 'local'
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  area_m2 NUMERIC DEFAULT 0,
+  location TEXT,
+  cost_price NUMERIC NOT NULL DEFAULT 0, -- Costo base para control de margen de ganancia
+  sale_price NUMERIC NOT NULL DEFAULT 0, -- Precio de venta
+  commission_percent NUMERIC DEFAULT 0, -- % comisión vendedor
+  status TEXT NOT NULL DEFAULT 'available', -- 'available' | 'reserved' | 'credit_active' | 'sold'
+  images JSONB NOT NULL DEFAULT '[]'::jsonb, -- Galería de fotos del lote / propiedad
+  map_x NUMERIC, -- Coordenada X (%) sobre el plano maestro del proyecto
+  map_y NUMERIC, -- Coordenada Y (%) sobre el plano maestro del proyecto
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE real_estate_units ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE real_estate_units ADD COLUMN IF NOT EXISTS map_x NUMERIC;
+ALTER TABLE real_estate_units ADD COLUMN IF NOT EXISTS map_y NUMERIC;
+
+ALTER TABLE real_estate_units ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "real_estate_units_public_access" ON real_estate_units;
+CREATE POLICY "real_estate_units_public_access" ON real_estate_units FOR ALL USING (true) WITH CHECK (true);
+
+-- 13. Create Real Estate Sales & Credit Installments Table (Ventas de Contado y a Crédito en Cortes)
+CREATE TABLE IF NOT EXISTS real_estate_sales (
+  id TEXT PRIMARY KEY,
+  unit_id TEXT NOT NULL,
+  project_id TEXT,
+  project_name TEXT,
+  unit_code TEXT,
+  unit_name TEXT,
+  unit_type TEXT,
+  buyer_name TEXT NOT NULL,
+  buyer_document TEXT,
+  buyer_phone TEXT,
+  buyer_email TEXT,
+  seller_name TEXT,
+  seller_email TEXT,
+  commission_percent NUMERIC DEFAULT 0,
+  commission_amount NUMERIC DEFAULT 0,
+  cost_price NUMERIC NOT NULL DEFAULT 0,
+  sale_price NUMERIC NOT NULL DEFAULT 0,
+  payment_mode TEXT NOT NULL DEFAULT 'credit', -- 'cash' | 'credit'
+  down_payment NUMERIC NOT NULL DEFAULT 0,
+  financed_amount NUMERIC NOT NULL DEFAULT 0,
+  interest_rate NUMERIC DEFAULT 0,
+  interest_type TEXT DEFAULT 'none', -- 'none' | 'monthly' | 'flat'
+  total_interest NUMERIC DEFAULT 0,
+  total_to_pay NUMERIC NOT NULL DEFAULT 0,
+  installments_count INTEGER DEFAULT 1,
+  frequency TEXT DEFAULT 'monthly', -- 'monthly' | 'biweekly' | 'custom'
+  start_date DATE,
+  installments JSONB NOT NULL DEFAULT '[]'::jsonb, -- Cortes con abonos parciales y comprobantes
+  status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'paid' | 'cancelled'
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE real_estate_sales ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "real_estate_sales_public_access" ON real_estate_sales;
+CREATE POLICY "real_estate_sales_public_access" ON real_estate_sales FOR ALL USING (true) WITH CHECK (true);
+
+
 
 
