@@ -517,24 +517,67 @@ export default function App() {
     }
   };
 
-  // Log global transactions (from invoice payments or project detail purchases)
-  const logGlobalTransaction = async (newTx) => {
+  // Log global transactions (from invoice payments, project detail purchases, or real estate)
+  // Uses immediate state + IndexedDB cache update so the user sees the purchase right away,
+  // then persists to Supabase and seamlessly reconciles with the fresh database record.
+  const logGlobalTransaction = async (newTx, options = {}) => {
+    const { rethrow = false } = options;
+    const txId = newTx.id || `tx_${Date.now()}`;
+    const txOptimistic = {
+      ...newTx,
+      id: txId,
+      _syncing: true
+    };
+
+    // 1. Immediately reflect in UI & IndexedDB cache
+    setTransactions(prev => {
+      const exists = prev.some(t => String(t.id) === String(txId));
+      const next = exists
+        ? prev.map(t => (String(t.id) === String(txId) ? txOptimistic : t))
+        : [txOptimistic, ...prev];
+      setCachedData('supabase_transactions', next).catch(() => {});
+      return next;
+    });
+
     try {
-      const txWithId = {
-        ...newTx,
-        id: newTx.id || `tx_${new Date().getTime()}`
-      };
-      await saveItem('transactions', txWithId);
+      const txToPersist = { ...newTx, id: txId };
+      delete txToPersist._syncing;
+
+      await saveItem('transactions', txToPersist);
+
+      // 2. Mark as synced in UI & IndexedDB cache
       setTransactions(prev => {
-        const exists = prev.some(t => t.id === txWithId.id);
+        const exists = prev.some(t => String(t.id) === String(txId));
         const next = exists
-          ? prev.map(t => (t.id === txWithId.id ? txWithId : t))
-          : [...prev, txWithId];
+          ? prev.map(t => (String(t.id) === String(txId) ? txToPersist : t))
+          : [txToPersist, ...prev];
         setCachedData('supabase_transactions', next).catch(() => {});
         return next;
       });
+
+      // 3. Reconcile quietly with Supabase in the background so DB remains source of truth
+      getAll('transactions')
+        .then(freshTx => {
+          if (Array.isArray(freshTx) && freshTx.length > 0) {
+            // Ensure the just-saved item isn't lost if DB read lagged slightly
+            const hasSaved = freshTx.some(t => String(t.id) === String(txId));
+            const merged = hasSaved ? freshTx : [txToPersist, ...freshTx];
+            setTransactions(merged);
+            setCachedData('supabase_transactions', merged).catch(() => {});
+          }
+        })
+        .catch(bgErr => console.warn('Background transactions refresh warning:', bgErr));
+
+      return txToPersist;
     } catch (err) {
       console.error('Error logging transaction:', err);
+      // Remove optimistic pending marker or revert if save failed
+      setTransactions(prev => {
+        const next = prev.filter(t => !(String(t.id) === String(txId) && t._syncing));
+        setCachedData('supabase_transactions', next).catch(() => {});
+        return next;
+      });
+      if (rethrow) throw err;
     }
   };
 
@@ -680,10 +723,18 @@ export default function App() {
         }
       }
 
-      // Save the transaction in ledger
-      await saveItem('transactions', txWithId);
+      // Save the transaction in ledger (with immediate UI + cache update)
+      await logGlobalTransaction(txWithId, { rethrow: true });
 
-      await loadData();
+      // Refresh projects in background if tied to a project
+      if (newTx.projectId && newTx.projectId !== 'general') {
+        getAll('projects')
+          .then(freshProj => {
+            setProjects(freshProj);
+            setCachedData('supabase_projects', freshProj).catch(() => {});
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       console.error('Error saving manual transaction:', err);
       alert('Ocurrió un error al registrar el movimiento.');

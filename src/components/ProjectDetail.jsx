@@ -670,7 +670,11 @@ export default function ProjectDetail({
             description: `[CANCELADO] (Monto original: ${formatCurrency(transactionToCancel.amount)}) - ${transactionToCancel.description}`,
             amount: 0
           };
-          await saveItem('transactions', updatedTx);
+          if (typeof logGlobalTransaction === 'function') {
+            await logGlobalTransaction(updatedTx);
+          } else {
+            await saveItem('transactions', updatedTx);
+          }
         }
       }
       await onUpdate(updatedProject);
@@ -775,22 +779,31 @@ export default function ProjectDetail({
         // Add new amount to currently selected category
         category.actual = (category.actual || 0) + amt;
 
-        // Save updated transaction in database
-        await saveItem('transactions', {
+        // Save updated transaction in database + update UI & local cache immediately
+        const updatedTxObj = {
           ...oldTx,
           ...newTx,
           id: editingExpenseId
-        });
+        };
+        if (typeof logGlobalTransaction === 'function') {
+          await logGlobalTransaction(updatedTxObj, { rethrow: true });
+        } else {
+          await saveItem('transactions', updatedTxObj);
+        }
       } else {
         // Creating new expense
         category.actual = (category.actual || 0) + amt;
 
-        // Save new transaction
+        // Save new transaction + update UI & local cache immediately
         const txWithId = {
           ...newTx,
           id: `tx_${new Date().getTime()}`
         };
-        await saveItem('transactions', txWithId);
+        if (typeof logGlobalTransaction === 'function') {
+          await logGlobalTransaction(txWithId, { rethrow: true });
+        } else {
+          await saveItem('transactions', txWithId);
+        }
       }
 
       const updatedProject = {
@@ -931,7 +944,7 @@ export default function ProjectDetail({
           budgetItems: updatedBudgetItems
         };
 
-        // Mark transaction as canceled in ledger
+        // Mark transaction as canceled in ledger + update UI & local cache immediately
         const transactionToCancel = transactions.find(t => String(t.id) === String(exp.id));
         if (transactionToCancel) {
           const updatedTx = {
@@ -939,7 +952,11 @@ export default function ProjectDetail({
             description: `[CANCELADO] (Monto original: ${formatCurrency(transactionToCancel.amount)}) - ${transactionToCancel.description}`,
             amount: 0
           };
-          await saveItem('transactions', updatedTx);
+          if (typeof logGlobalTransaction === 'function') {
+            await logGlobalTransaction(updatedTx, { rethrow: true });
+          } else {
+            await saveItem('transactions', updatedTx);
+          }
         }
         
         // Save project changes
