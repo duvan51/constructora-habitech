@@ -924,7 +924,7 @@ export default function Dashboard({ projects = [], transactions = [], currentUse
                   }, 0);
 
                   const projExpenses = transactions
-                    .filter(t => t.type === 'expense' && t.projectId === proj.id)
+                    .filter(t => (t.type === 'expense' || t.type === 'inventory_allocation') && t.projectId === proj.id)
                     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
                   const projProfit = projPaid - projExpenses;

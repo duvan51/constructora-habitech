@@ -1,4 +1,4 @@
-import { Home, HardHat, DollarSign, Users, LogOut, X, Briefcase, Settings, CheckSquare, Calculator, UserCheck, Scale, Percent, Calendar, Landmark, Sun, Moon, Building2 } from 'lucide-react';
+import { Home, HardHat, DollarSign, Users, LogOut, X, Briefcase, Settings, CheckSquare, Calculator, UserCheck, Scale, Percent, Calendar, Landmark, Sun, Moon, Building2, Package } from 'lucide-react';
 
 export default function Sidebar({ currentTab, setTab, projectCount, currentUser, onLogout, isOpen, onClose, theme = 'dark', onToggleTheme }) {
   const isClient = currentUser?.role === 'client';
@@ -24,6 +24,7 @@ export default function Sidebar({ currentTab, setTab, projectCount, currentUser,
       { id: 'dashboard', name: 'Panel de Control', icon: <Home size={18} /> },
       { id: 'projects', name: 'Obras y Proyectos', icon: <HardHat size={18} />, count: projectCount },
       { id: 'realestate', name: 'Inmobiliaria y Lotes', icon: <Building2 size={18} /> },
+      { id: 'inventory', name: 'Inventario y Sobrantes', icon: <Package size={18} /> },
       { id: 'agenda', name: 'Agenda de Obra', icon: <Calendar size={18} /> },
       { id: 'management', name: 'Gestión de Obras', icon: <CheckSquare size={18} /> },
       { id: 'personnel', name: 'Gestionar Personal', icon: <UserCheck size={18} /> },

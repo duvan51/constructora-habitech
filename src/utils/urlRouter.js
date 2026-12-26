@@ -51,6 +51,7 @@ export const TAB_TITLES = {
   dashboard: 'Panel de Control',
   projects: 'Directorio de Obras',
   realestate: 'Administrador Inmobiliario y Lotes',
+  inventory: 'Inventario y Sobrantes de Obra',
   agenda: 'Agenda de Obra y Citas',
   management: 'Gestión y Control de Obras',
   personnel: 'Gestión de Personal',

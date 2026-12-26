@@ -18,6 +18,7 @@ import FloatingProjectSwitcher from './components/FloatingProjectSwitcher';
 import Agenda from './components/Agenda';
 import ChequerasManager from './components/ChequerasManager';
 import RealEstateManager from './components/RealEstateManager';
+import InventoryManager from './components/InventoryManager';
 import { 
   seedMockData, 
   getAll, 
@@ -42,7 +43,10 @@ import {
   deleteRealEstateUnit,
   getRealEstateSales,
   saveRealEstateSale,
-  deleteRealEstateSale
+  deleteRealEstateSale,
+  getInventoryItems,
+  saveInventoryItem,
+  deleteInventoryItem
 } from './db/supabase';
 import { HardHat, Plus, Search, Calendar, Landmark, Menu } from 'lucide-react';
 import Portfolio from './components/Portfolio';
@@ -72,6 +76,7 @@ export default function App() {
   const [reUnits, setReUnits] = useState([]);
   const [reSales, setReSales] = useState([]);
   const [sellersList, setSellersList] = useState([]);
+  const [inventoryItems, setInventoryItems] = useState([]);
   const [selectedProjectId, setSelectedProjectId] = useState(() => initialUrlState.current.projectId || null);
   const [projectSubTab, setProjectSubTab] = useState(() => initialUrlState.current.subTab || 'general');
   const [isEditingProject, setIsEditingProject] = useState(() => initialUrlState.current.isEditing || false);
@@ -276,6 +281,30 @@ export default function App() {
     } catch (usersErr) {
       console.warn('Users fetch issue:', usersErr);
     }
+
+    try {
+      const allInv = await getInventoryItems();
+      setInventoryItems(allInv);
+    } catch (invErr) {
+      console.warn('Inventory fetch issue:', invErr);
+    }
+  };
+
+  // --- Inventory & Surplus Handlers ---
+  const handleSaveInventoryItem = async (invData) => {
+    const saved = await saveInventoryItem(invData);
+    setInventoryItems(prev => {
+      const exists = prev.some(i => i.id === saved.id);
+      return exists ? prev.map(i => (i.id === saved.id ? saved : i)) : [saved, ...prev];
+    });
+    window.showToast?.('Artículo guardado en inventario', 'success');
+    return saved;
+  };
+
+  const handleDeleteInventoryItem = async (id) => {
+    await deleteInventoryItem(id);
+    setInventoryItems(prev => prev.filter(i => i.id !== id));
+    window.showToast?.('Artículo eliminado del inventario', 'success');
   };
 
   // --- Real Estate Handlers ---
@@ -1237,6 +1266,21 @@ export default function App() {
                 onSaveSale={handleSaveReSale}
                 onDeleteSale={handleDeleteReSale}
                 onRecordPaymentToLedger={logGlobalTransaction}
+              />
+            )}
+
+            {/* Inventory & Construction Surplus View */}
+            {currentTab === 'inventory' && (
+              <InventoryManager
+                inventoryItems={inventoryItems}
+                projects={projects}
+                contacts={directoryContacts}
+                personnel={personnel}
+                userRole={currentUser.role}
+                onSaveItem={handleSaveInventoryItem}
+                onDeleteItem={handleDeleteInventoryItem}
+                onLogTransaction={logGlobalTransaction}
+                onUpdateProject={handleSaveProject}
               />
             )}
 

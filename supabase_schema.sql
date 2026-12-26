@@ -360,6 +360,55 @@ ALTER TABLE real_estate_sales ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "real_estate_sales_public_access" ON real_estate_sales;
 CREATE POLICY "real_estate_sales_public_access" ON real_estate_sales FOR ALL USING (true) WITH CHECK (true);
 
+-- 14. Create Inventory & Construction Surplus Table (Inventario General, Apartados en Proveedores y Sobrantes de Obra)
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id TEXT PRIMARY KEY,
+  code TEXT,
+  name TEXT NOT NULL,
+  origin_type TEXT NOT NULL DEFAULT 'purchase', -- 'purchase' | 'surplus' (sobrante de obra) | 'reservation' (apartado en proveedor/ladrillera)
+  category TEXT NOT NULL DEFAULT 'materiales', -- 'materiales' | 'herramientas' | 'equipos' | 'acabados' | 'electricos' | 'seguridad' | 'otros'
+  quantity NUMERIC NOT NULL DEFAULT 1, -- Stock disponible actual (o pendiente por retirar en apartado)
+  reserved_quantity NUMERIC DEFAULT 0, -- Para apartados: cantidad total apartada inicialmente
+  withdrawn_quantity NUMERIC DEFAULT 0, -- Para apartados: cantidad ya retirada del proveedor
+  unit TEXT NOT NULL DEFAULT 'unidades',
+  unit_price NUMERIC NOT NULL DEFAULT 0, -- Precio unitario de compra / pactado
+  total_price NUMERIC NOT NULL DEFAULT 0, -- Valor total pactado / compra
+  amount_paid NUMERIC DEFAULT 0, -- Total pagado o abonado al proveedor
+  supplier_payments JSONB NOT NULL DEFAULT '[]'::jsonb, -- Historial de abonos al proveedor (ladrillera/ferretería)
+  purchase_date DATE, -- Cuándo se compró, apartó o recuperó el sobrante
+  supplier_name TEXT, -- A quién se compró o dónde está apartado
+  supplier_phone TEXT,
+  supplier_address TEXT, -- Dirección del proveedor / ladrillera
+  current_location TEXT, -- En dónde está actualmente
+  location_address TEXT, -- Dirección física exacta donde se encuentra guardado
+  custodian TEXT, -- Persona encargada / responsable actual
+  source_project_id TEXT, -- Si es sobrante: ID de la obra de donde sobró
+  source_project_name TEXT, -- Si es sobrante: Nombre de la obra de donde sobró
+  condition TEXT DEFAULT 'nuevo',
+  status TEXT NOT NULL DEFAULT 'available', -- 'available' | 'in_use' | 'depleted' | 'damaged'
+  photo_base64 TEXT,
+  notes TEXT,
+  movements JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS reserved_quantity NUMERIC DEFAULT 0;
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS withdrawn_quantity NUMERIC DEFAULT 0;
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS amount_paid NUMERIC DEFAULT 0;
+ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS supplier_payments JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE inventory_items ENABLE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE tablename = 'inventory_items' AND policyname = 'inventory_items_public_access'
+  ) THEN
+    CREATE POLICY "inventory_items_public_access" ON inventory_items FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+END $$;
+
+
 
 
 

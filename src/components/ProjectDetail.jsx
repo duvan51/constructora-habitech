@@ -459,10 +459,10 @@ export default function ProjectDetail({
     }).format(value);
   };
 
-  // Helper to determine if an expense transaction belongs to a budget item
+  // Helper to determine if an expense or inventory material allocation belongs to a budget item
   const transactionBelongsToBudgetItem = (t, item) => {
     if (!t || !item) return false;
-    if (String(t.projectId) !== String(project.id) || t.type !== 'expense') return false;
+    if (String(t.projectId) !== String(project.id) || (t.type !== 'expense' && t.type !== 'inventory_allocation')) return false;
     if (t.description?.startsWith('[CANCELADO]') || t.description?.startsWith('[ANULADO]') || !t.amount) return false;
 
     // 1. Match by budgetItemId / item.id
@@ -2214,7 +2214,7 @@ export default function ProjectDetail({
             {/* CONSOLIDATED RESPONSIVE EXPENSES SECTION */}
             {(() => {
               const allProjectExpenses = transactions.filter(t => {
-                if (String(t.projectId) !== String(project.id) || t.type !== 'expense') return false;
+                if (String(t.projectId) !== String(project.id) || (t.type !== 'expense' && t.type !== 'inventory_allocation')) return false;
                 if (t.description?.startsWith('[CANCELADO]') || t.description?.startsWith('[ANULADO]') || !t.amount) return false;
                 return true;
               });

@@ -1449,6 +1449,140 @@ export const deleteRealEstateSale = async (id) => {
   return true;
 };
 
+// ============================================================================
+// INVENTORY & CONSTRUCTION SURPLUS SERVICES (Inventario y Sobrantes de Obra)
+// ============================================================================
+
+const INVENTORY_STORAGE_KEY = 'habitech_inventory_items';
+
+const mapInventoryToCamel = (item) => ({
+  id: item.id,
+  code: item.code || '',
+  name: item.name || '',
+  originType: item.origin_type ?? item.originType ?? 'purchase',
+  category: item.category || 'materiales',
+  quantity: parseFloat(item.quantity) || 0,
+  reservedQuantity: parseFloat(item.reserved_quantity ?? item.reservedQuantity) || 0,
+  withdrawnQuantity: parseFloat(item.withdrawn_quantity ?? item.withdrawnQuantity) || 0,
+  unit: item.unit || 'unidades',
+  unitPrice: parseFloat(item.unit_price ?? item.unitPrice) || 0,
+  totalPrice: parseFloat(item.total_price ?? item.totalPrice) || 0,
+  amountPaid: parseFloat(item.amount_paid ?? item.amountPaid) || 0,
+  supplierPayments: Array.isArray(item.supplier_payments ?? item.supplierPayments) ? (item.supplier_payments ?? item.supplierPayments) : [],
+  purchaseDate: item.purchase_date ?? item.purchaseDate ?? '',
+  supplierName: item.supplier_name ?? item.supplierName ?? '',
+  supplierPhone: item.supplier_phone ?? item.supplierPhone ?? '',
+  supplierAddress: item.supplier_address ?? item.supplierAddress ?? '',
+  currentLocation: item.current_location ?? item.currentLocation ?? '',
+  locationAddress: item.location_address ?? item.locationAddress ?? '',
+  custodian: item.custodian || '',
+  sourceProjectId: item.source_project_id ?? item.sourceProjectId ?? null,
+  sourceProjectName: item.source_project_name ?? item.sourceProjectName ?? '',
+  condition: item.condition || 'nuevo',
+  status: item.status || 'available',
+  photoBase64: item.photo_base64 ?? item.photoBase64 ?? '',
+  notes: item.notes || '',
+  movements: Array.isArray(item.movements) ? item.movements : [],
+  createdAt: item.created_at || item.createdAt || new Date().toISOString()
+});
+
+export const getInventoryItems = async () => {
+  try {
+    const data = await fetchRowsInBatches('inventory_items', {
+      batchSize: 20,
+      orderBy: { column: 'created_at', ascending: false },
+      lightSelect: 'id,code,name,origin_type,category,quantity,reserved_quantity,withdrawn_quantity,unit,unit_price,total_price,amount_paid,supplier_payments,purchase_date,supplier_name,supplier_phone,supplier_address,current_location,location_address,custodian,source_project_id,source_project_name,condition,status,notes,movements,created_at'
+    });
+    const mapped = data.map(mapInventoryToCamel);
+    writeLocalList(INVENTORY_STORAGE_KEY, mapped);
+    return mapped;
+  } catch (err) {
+    console.warn('Supabase inventory_items fallback to local cache:', err?.message || err);
+    return readLocalList(INVENTORY_STORAGE_KEY).map(mapInventoryToCamel);
+  }
+};
+
+export const saveInventoryItem = async (item) => {
+  const id = item.id || `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  let photoUrl = item.photoBase64 || '';
+  if (photoUrl && typeof photoUrl === 'string' && photoUrl.startsWith('data:')) {
+    photoUrl = await uploadFileToStorage(`inventory/${id}`, photoUrl);
+  }
+
+  const qty = parseFloat(item.quantity) || 0;
+  const unitPrice = parseFloat(item.unitPrice) || 0;
+  const totalPrice = item.totalPrice !== undefined && item.totalPrice !== ''
+    ? parseFloat(item.totalPrice) || 0
+    : Math.round(qty * unitPrice);
+
+  const normalized = mapInventoryToCamel({
+    ...item,
+    id,
+    quantity: qty,
+    unitPrice,
+    totalPrice,
+    photoBase64: photoUrl
+  });
+
+  const list = readLocalList(INVENTORY_STORAGE_KEY);
+  const idx = list.findIndex(i => i.id === id);
+  if (idx >= 0) list[idx] = normalized;
+  else list.unshift(normalized);
+  writeLocalList(INVENTORY_STORAGE_KEY, list);
+
+  const row = {
+    id,
+    code: normalized.code,
+    name: normalized.name,
+    origin_type: normalized.originType,
+    category: normalized.category,
+    quantity: normalized.quantity,
+    reserved_quantity: normalized.reservedQuantity,
+    withdrawn_quantity: normalized.withdrawnQuantity,
+    unit: normalized.unit,
+    unit_price: normalized.unitPrice,
+    total_price: normalized.totalPrice,
+    amount_paid: normalized.amountPaid,
+    supplier_payments: normalized.supplierPayments,
+    purchase_date: normalized.purchaseDate || null,
+    supplier_name: normalized.supplierName,
+    supplier_phone: normalized.supplierPhone,
+    supplier_address: normalized.supplierAddress,
+    current_location: normalized.currentLocation,
+    location_address: normalized.locationAddress,
+    custodian: normalized.custodian,
+    source_project_id: normalized.sourceProjectId || null,
+    source_project_name: normalized.sourceProjectName,
+    condition: normalized.condition,
+    status: normalized.status,
+    photo_base64: normalized.photoBase64 || null,
+    notes: normalized.notes,
+    movements: normalized.movements,
+    updated_at: new Date().toISOString()
+  };
+
+  try {
+    const { error } = await supabase.from('inventory_items').upsert(row).select('id');
+    if (error) console.warn('Could not save inventory_item to Supabase (saved locally):', error.message);
+  } catch (err) {
+    console.warn('Supabase saveInventoryItem error (saved locally):', err);
+  }
+
+  return normalized;
+};
+
+export const deleteInventoryItem = async (id) => {
+  const list = readLocalList(INVENTORY_STORAGE_KEY).filter(i => i.id !== id);
+  writeLocalList(INVENTORY_STORAGE_KEY, list);
+  try {
+    const { error } = await supabase.from('inventory_items').delete().eq('id', id);
+    if (error) console.warn('Could not delete inventory_item from Supabase:', error.message);
+  } catch (err) {
+    console.warn('Supabase deleteInventoryItem error:', err);
+  }
+  return true;
+};
+
 
 
 
